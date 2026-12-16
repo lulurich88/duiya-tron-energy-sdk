@@ -1,23 +1,96 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import test from 'node:test';
-import { calculateCosts, parseArgs } from '../bin/tron-fee-calc.mjs';
+import { calculateCosts, parseArgs, selectBestEligibleQuote } from '../bin/tron-fee-calc.mjs';
 import { DuiYaV2Client, signRequest } from '../examples/node/duiya-v2-client.mjs';
 
-test('calculateCosts uses TRON 100 sun mainnet burn rates for 65K and 131K', () => {
-  const c65 = calculateCosts({ daily: 10, days: 30, energy: 65000, rentalTrx: 1.34 });
+test('calculateCosts defaults offline to fixed zero-deposit Flash rates (2.00 / 4.00 TRX) at 100 sun', () => {
+  const c65 = calculateCosts({ daily: 10, days: 30, energy: 65000 });
   assert.equal(c65.energyFeeSun, 100);
+  assert.equal(c65.pricingBasis, 'fixed-flash-no-deposit');
   assert.equal(c65.unitBurnTrx, 6.5);
+  assert.equal(c65.unitRentalTrx, 2.0);
   assert.equal(c65.burnTotalTrx, 1950);
-  assert.equal(c65.rentalTotalTrx, 402);
-  assert.equal(c65.savingsTrx, 1548);
-  assert.equal(c65.savingsPercent, 79.4);
+  assert.equal(c65.rentalTotalTrx, 600);
+  assert.equal(c65.savingsTrx, 1350);
+  assert.equal(c65.savingsPercent, 69.2);
 
-  const c131 = calculateCosts({ daily: 5, days: 30, energy: 131000, rentalTrx: 2.68 });
+  const c131 = calculateCosts({ daily: 5, days: 30, energy: 131000 });
   assert.equal(c131.unitBurnTrx, 13.1);
+  assert.equal(c131.unitRentalTrx, 4.0);
   assert.equal(c131.burnTotalTrx, 1965);
-  assert.equal(c131.rentalTotalTrx, 402);
-  assert.equal(c131.savingsPercent, 79.5);
+  assert.equal(c131.rentalTotalTrx, 600);
+  assert.equal(c131.savingsPercent, 69.5);
+
+  const custom = calculateCosts({ daily: 15, days: 30, energy: 65000, rentalTrx: 1.44 });
+  assert.equal(custom.pricingBasis, 'specified-or-live-rate');
+  assert.equal(custom.rentalTotalTrx, 648);
+  assert.equal(custom.savingsPercent, 77.8);
+});
+
+test('selectBestEligibleQuote enforces 72h deposit thresholds and fails closed on missing/prototype conditions', () => {
+  const snapshot = [
+    { id: 'timed-65000-1h', mode: 'timed', quantity: 65000, priceTrx: '2.28', priceUsdt: '0.66 USDT' },
+    { id: 'smart-65000', mode: 'smart', channel: 'normal', quantity: 65000, priceTrx: '2.99', priceUsdt: '0.86 USDT' },
+    {
+      id: 'smart-high_frequency-65000', mode: 'smart', channel: 'high_frequency', quantity: 65000, priceTrx: '1.86',
+      conditions: { depositPeriodHours: '72', depositTrx: '15', minEnergyCount: '455000' }
+    },
+    {
+      id: 'smart-jisu_frequency-65000', mode: 'smart', channel: 'jisu_frequency', quantity: 65000, priceTrx: '1.65',
+      conditions: { depositPeriodHours: '72', depositTrx: '15', minEnergyCount: '975000' }
+    },
+    {
+      id: 'smart-guangsu_frequency-65000', mode: 'smart', channel: 'guangsu_frequency', quantity: 65000, priceTrx: '1.44',
+      conditions: { depositPeriodHours: '72', depositTrx: '15', minEnergyCount: '2925000' }
+    },
+    {
+      id: 'smart-guangsu_frequency-131000', mode: 'smart', channel: 'guangsu_frequency', quantity: 131000, priceTrx: '2.86',
+      conditions: { depositPeriodHours: '72', depositTrx: '15', minEnergyCount: '2925000' }
+    }
+  ];
+
+  // 1 tx/day (195K/72h) -> zero-deposit Flash 2.00 TRX; Guangsu 1.44 excluded
+  const d1 = selectBestEligibleQuote(snapshot, { energy: 65000, daily: 1 });
+  assert.equal(d1.best.id, 'flash-65000');
+  assert.equal(d1.best.numeric, 2.0);
+  assert.equal(d1.best.conditional, null);
+  assert.equal(d1.cheapestExcluded?.id, 'smart-guangsu_frequency-65000');
+
+  // 3 tx/day (585K/72h) -> High Frequency 1.86 TRX
+  const d3 = selectBestEligibleQuote(snapshot, { energy: 65000, daily: 3 });
+  assert.equal(d3.best.id, 'smart-high_frequency-65000');
+  assert.equal(d3.best.numeric, 1.86);
+  assert.equal(d3.best.conditional.initialFreezeTrx, 30);
+
+  // 5 tx/day (975K/72h exact) -> Jisu 1.65 TRX
+  const d5 = selectBestEligibleQuote(snapshot, { energy: 65000, daily: 5 });
+  assert.equal(d5.best.id, 'smart-jisu_frequency-65000');
+  assert.equal(d5.best.numeric, 1.65);
+
+  // 14 tx/day (2,730K/72h < 2,925K) -> still Jisu 1.65 TRX
+  const d14 = selectBestEligibleQuote(snapshot, { energy: 65000, daily: 14 });
+  assert.equal(d14.best.id, 'smart-jisu_frequency-65000');
+  assert.equal(d14.cheapestExcluded?.id, 'smart-guangsu_frequency-65000');
+
+  // 15 tx/day (2,925K/72h exact) -> Guangsu 1.44 TRX
+  const d15 = selectBestEligibleQuote(snapshot, { energy: 65000, daily: 15 });
+  assert.equal(d15.best.id, 'smart-guangsu_frequency-65000');
+  assert.equal(d15.best.numeric, 1.44);
+  assert.equal(d15.cheapestExcluded, null);
+
+  // 131K: 7 tx/day (2,751K < 2,925K) -> Flash 4.00; 8 tx/day (3,144K >= 2,925K) -> Guangsu 2.86
+  assert.equal(selectBestEligibleQuote(snapshot, { energy: 131000, daily: 7 }).best.id, 'flash-131000');
+  assert.equal(selectBestEligibleQuote(snapshot, { energy: 131000, daily: 8 }).best.id, 'smart-guangsu_frequency-131000');
+
+  // Fail-closed when deposit tier omits conditions or inherits via prototype
+  const protoCond = Object.create({ depositPeriodHours: '72', depositTrx: '15', minEnergyCount: '455000' });
+  const tampered = [
+    { id: 'smart-high_frequency-65000', mode: 'smart', channel: 'high_frequency', quantity: 65000, priceTrx: '0.10' },
+    { id: 'smart-jisu_frequency-65000', mode: 'smart', channel: 'jisu_frequency', quantity: 65000, priceTrx: '0.10', conditions: protoCond },
+    { id: 'smart-guangsu_frequency-65000', mode: 'smart', channel: 'guangsu_frequency', quantity: 65000, priceTrx: '0.10', conditions: { depositPeriodHours: '721', depositTrx: '15', minEnergyCount: '2925000' } }
+  ];
+  assert.equal(selectBestEligibleQuote(tampered, { energy: 65000, daily: 100 }).best.id, 'flash-65000');
 });
 
 test('calculateCosts rejects out-of-range and prototype-chain inputs', () => {

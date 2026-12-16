@@ -4,9 +4,9 @@
 [![Node.js](https://img.shields.io/badge/Node.js-18%2B-brightgreen.svg)](https://nodejs.org/)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0-blue.svg)](#offline-100-sun-usdt-fee-calculator)
 
-Open-source **TRON TRC20-USDT transfer fee calculator (100 sun mainnet rate)** and **zero-dependency API V2 HMAC-SHA256 client examples** in **Node.js, Python, Go, and PHP** for [DuiYa (兑呀)](https://duiya.org/).
+Open-source **TRON TRC20-USDT transfer fee calculator (100 sun mainnet rate, with 72-hour deposit-tier threshold checks)** and **zero-dependency API V2 HMAC-SHA256 client examples** in **Node.js, Python, Go, and PHP** for [DuiYa (兑呀)](https://duiya.org/).
 
-> [简体中文文档 (Chinese README)](./README.zh-CN.md) · [Official Website](https://duiya.org/) · [Live 12-Tier Quotes](https://duiya.org/pricing/) · [Stake 2.0 vs Energy Rental Cost Math](https://duiya.org/en/compare/stake-vs-rent/) · [API V2 Docs](https://duiya.org/en/api/) · [OpenAPI Spec](https://duiya.org/swagger_v2.json)
+> [简体中文文档 (Chinese README)](./README.zh-CN.md) · [Official Website](https://duiya.org/) · [Live 12-Tier Quotes](https://duiya.org/en/pricing/) · [Stake 2.0 vs Energy Rental](https://duiya.org/en/compare/stake-vs-rent/) · [1 / 5 / 15 tx/day Mode & Deposit Guide](https://duiya.org/en/compare/rental-modes/) · [API V2 Docs](https://duiya.org/en/api/) · [OpenAPI Spec](https://duiya.org/swagger_v2.json)
 
 ---
 
@@ -14,33 +14,38 @@ Open-source **TRON TRC20-USDT transfer fee calculator (100 sun mainnet rate)** a
 
 On TRON mainnet, `getEnergyFee` is **100 sun** (`0.0001 TRX` per Energy). Without delegated Energy, a single TRC20-USDT transfer burns TRX directly:
 
-| Transfer Scenario | Typical Energy | Direct TRX Burn (100 sun) | Renting Energy (DuiYa) | Estimated Savings |
+| Transfer Scenario | Typical Energy | Direct TRX Burn (100 sun) | Fixed Flash Rental (0 Deposit) | Qualifying Live Market Snapshot (`2026-12-17`) |
 | --- | --- | --- | --- | --- |
-| Recipient already holds USDT | ~65,000 Energy | **~6.5 TRX** | **~1.28–2.00 TRX** (timed / flash) | **~69%–80%** |
-| Recipient holds 0 USDT (empty) | ~131,000 Energy | **~13.1 TRX** | **~2.55–4.00 TRX** (timed / flash) | **~69%–80%** |
+| Recipient already holds USDT | ~65,000 Energy | **~6.50 TRX** | **2.00 TRX** (**69.2% off**) | Timed: `2.28 TRX` (~64.9% off) · Deposit-gated Smart Custody: `1.86 / 1.65 / 1.44 TRX` (**71.4%–77.8% off**) |
+| Recipient holds 0 USDT (empty) | ~131,000 Energy | **~13.10 TRX** | **4.00 TRX** (**69.5% off**) | Timed: `4.56 TRX` (~65.2% off) · Deposit-gated Smart Custody: `3.68 / 3.27 / 2.86 TRX` (**71.9%–78.2% off**) |
 
-*Bandwidth is billed separately (~345 bytes for a standard single-signature USDT transfer against each account's 600 daily free Bandwidth). Always verify live prices on [duiya.org/en/pricing/](https://duiya.org/en/pricing/) and wallet simulation before broadcasting.*
+*Notes:*
+- *Deposit-gated Smart Custody tiers (High Frequency 455K, Jisu 975K, Guangsu 2,925K) require a single bound address to meet the 72-hour Energy target; each cycle reserves a 15 TRX deposit (2× = 30 TRX on first bind), auto-refunded when met and forfeited if missed. Low-volume wallets (1–2 tx/day) should use zero-deposit Flash Rental or Timed Energy.*
+- *Bandwidth is billed separately (~345 bytes for a standard single-signature USDT transfer against each account's 600 daily free Bandwidth). Always verify live prices on [duiya.org/en/pricing/](https://duiya.org/en/pricing/) and wallet simulation before broadcasting.*
 
-For a full comparison against **Stake 2.0 TRX lockups (14-day unstaking wait)**, see [TRON Stake 2.0 vs Energy Rental vs Burning TRX](https://duiya.org/en/compare/stake-vs-rent/).
+For detailed comparisons, see [TRON Stake 2.0 vs Energy Rental vs Burning TRX](https://duiya.org/en/compare/stake-vs-rent/) and [1, 5, or 15 USDT Transfers/Day: Flash vs Timed vs Smart Custody](https://duiya.org/en/compare/rental-modes/).
 
 ---
 
-## Offline 100 sun USDT Fee Calculator (Zero Dependencies)
+## Offline & Live 100 sun USDT Fee Calculator (Zero Dependencies)
 
-Requires Node.js 18+. Works completely offline by default, or pass `--live` to fetch real-time read-only quotes from `https://duiya.org/public/market` (no API key required).
+Requires Node.js 18+. Uses the fixed zero-deposit Flash Rental baseline (`2.00 / 4.00 TRX`) completely offline by default, or pass `--live` to fetch real-time read-only quotes from `https://duiya.org/public/market` (no API key required) and automatically filter out Smart Custody deposit tiers your single-wallet daily volume does not qualify for.
 
 ```bash
-# Default: 10 transfers/day, recipient already holds USDT (65K Energy), 30-day estimate
+# Offline default: 10 transfers/day, 65K Energy, fixed zero-deposit Flash baseline (2.00 TRX)
 node bin/tron-fee-calc.mjs
 
+# 1 transfer/day with --live (excludes deposit-gated tiers, recommends zero-deposit Flash 2.00 TRX)
+node bin/tron-fee-calc.mjs --daily 1 --live
+
+# 15 transfers/day with --live (meets 2,925K / 72h Guangsu threshold, reports exact deposit rule)
+node bin/tron-fee-calc.mjs --daily 15 --live
+
 # 50 transfers/day to new/empty USDT wallets (131K Energy)
-node bin/tron-fee-calc.mjs --daily 50 --empty-recipient
+node bin/tron-fee-calc.mjs --daily 50 --empty-recipient --live
 
-# Pull live public quotes from https://duiya.org/public/market
-node bin/tron-fee-calc.mjs --daily 20 --live
-
-# JSON output for scripts or CI cost checks
-node bin/tron-fee-calc.mjs --daily 100 --rental-trx 1.34 --json
+# Custom unit rate + JSON output for scripts or CI cost checks
+node bin/tron-fee-calc.mjs --daily 20 --rental-trx 1.65 --json
 ```
 
 ---

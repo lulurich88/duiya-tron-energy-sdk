@@ -1,15 +1,116 @@
 #!/usr/bin/env node
 // Zero-dependency TRON 100 sun TRC20-USDT transfer fee & energy rental calculator.
-// Official reference: https://duiya.org/compare/stake-vs-rent/
+// Official references:
+//   https://duiya.org/en/compare/stake-vs-rent/
+//   https://duiya.org/en/compare/rental-modes/
 
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 export const ENERGY_FEE_SUN = 100; // TRON mainnet getEnergyFee = 100 sun (0.0001 TRX per Energy)
 export const TIERS = {
-  65000: { label: 'Recipient holds USDT (~65,000 Energy)', burnTrx: 6.5, flashTrx: 2.0, defaultTimedTrx: 1.34 },
-  131000: { label: 'Empty / zero-USDT recipient (~131,000 Energy)', burnTrx: 13.1, flashTrx: 4.0, defaultTimedTrx: 2.68 }
+  65000: { label: 'Recipient holds USDT (~65,000 Energy)', burnTrx: 6.5, flashTrx: 2.0 },
+  131000: { label: 'Empty / zero-USDT recipient (~131,000 Energy)', burnTrx: 13.1, flashTrx: 4.0 }
 };
+
+const DEPOSIT_SMART_CHANNELS = new Set(['high_frequency', 'jisu_frequency', 'guangsu_frequency']);
+
+function ownField(obj, key) {
+  return obj && typeof obj === 'object' && Object.hasOwn(obj, key) ? obj[key] : undefined;
+}
+
+function parsePositiveNumber(value) {
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? value : null;
+  if (typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value.trim())) {
+    const num = Number(value.trim());
+    return Number.isFinite(num) && num > 0 ? num : null;
+  }
+  return null;
+}
+
+export function selectBestEligibleQuote(prices, { energy = 65000, daily = 10 } = {}) {
+  if (!Object.hasOwn(TIERS, energy)) throw new RangeError('energy must be 65000 or 131000');
+  if (!Number.isInteger(daily) || daily < 1 || daily > 1_000_000) {
+    throw new RangeError('daily must be an integer between 1 and 1,000,000');
+  }
+  const tier = TIERS[energy];
+  let best = {
+    id: `flash-${energy}`,
+    mode: 'flash',
+    channel: null,
+    quantity: energy,
+    priceTrx: tier.flashTrx.toFixed(2),
+    priceUsdt: null,
+    numeric: tier.flashTrx,
+    conditional: null
+  };
+  let cheapestExcluded = null;
+
+  if (Array.isArray(prices)) {
+    for (const item of prices) {
+      if (!item || typeof item !== 'object') continue;
+      if (ownField(item, 'quantity') !== energy) continue;
+      const mode = ownField(item, 'mode');
+      if (mode !== 'timed' && mode !== 'smart') continue;
+      const rawPrice = ownField(item, 'priceTrx');
+      if (typeof rawPrice !== 'string' || !/^\d+\.\d{2}$/.test(rawPrice)) continue;
+      const numeric = Number(rawPrice);
+      if (!Number.isFinite(numeric) || numeric <= 0 || numeric > 1000) continue;
+
+      const channel = mode === 'smart' ? ownField(item, 'channel') : null;
+      let conditional = null;
+
+      if (mode === 'smart' && channel !== 'normal') {
+        if (!DEPOSIT_SMART_CHANNELS.has(channel)) continue; // Fail closed on unknown smart channels
+        const cond = ownField(item, 'conditions');
+        const periodHours = parsePositiveNumber(ownField(cond, 'depositPeriodHours'));
+        const minEnergy = parsePositiveNumber(ownField(cond, 'minEnergyCount'));
+        const depositTrx = parsePositiveNumber(ownField(cond, 'depositTrx'));
+        if (!periodHours || periodHours > 720 || !minEnergy || !depositTrx) continue; // Fail closed when rules are missing or out of range
+
+        const projectedUsage = daily * (periodHours / 24) * energy;
+        conditional = {
+          depositPeriodHours: periodHours,
+          minEnergyCount: minEnergy,
+          depositTrx,
+          initialFreezeTrx: Number((depositTrx * 2).toFixed(2)),
+          projectedUsage: Math.round(projectedUsage)
+        };
+        if (projectedUsage < minEnergy) {
+          if (!cheapestExcluded || numeric < cheapestExcluded.numeric) {
+            cheapestExcluded = {
+              id: ownField(item, 'id') || `smart-${channel}-${energy}`,
+              mode,
+              channel,
+              priceTrx: rawPrice,
+              numeric,
+              conditional
+            };
+          }
+          continue;
+        }
+      }
+
+      if (numeric < best.numeric) {
+        best = {
+          id: ownField(item, 'id') || `${mode}-${energy}`,
+          mode,
+          channel,
+          quantity: energy,
+          priceTrx: rawPrice,
+          priceUsdt: typeof ownField(item, 'priceUsdt') === 'string' ? ownField(item, 'priceUsdt') : null,
+          numeric,
+          conditional
+        };
+      }
+    }
+  }
+
+  return {
+    best,
+    cheapestExcluded: cheapestExcluded && cheapestExcluded.numeric < best.numeric ? cheapestExcluded : null
+  };
+}
 
 export function calculateCosts({ daily = 10, days = 30, energy = 65000, rentalTrx = null } = {}) {
   if (!Number.isInteger(daily) || daily < 1 || daily > 1_000_000) {
@@ -21,7 +122,8 @@ export function calculateCosts({ daily = 10, days = 30, energy = 65000, rentalTr
   if (!Object.hasOwn(TIERS, energy)) throw new RangeError('energy must be 65000 or 131000');
   const tier = TIERS[energy];
 
-  const unitRentalTrx = rentalTrx === null ? tier.defaultTimedTrx : Number(rentalTrx);
+  const isDefaultFlash = rentalTrx === null;
+  const unitRentalTrx = isDefaultFlash ? tier.flashTrx : Number(rentalTrx);
   if (!Number.isFinite(unitRentalTrx) || unitRentalTrx <= 0 || unitRentalTrx > 1000) {
     throw new RangeError('rentalTrx must be a positive number <= 1000');
   }
@@ -37,6 +139,7 @@ export function calculateCosts({ daily = 10, days = 30, energy = 65000, rentalTr
     energyFeeSun: ENERGY_FEE_SUN,
     energy,
     scenario: tier.label,
+    pricingBasis: isDefaultFlash ? 'fixed-flash-no-deposit' : 'specified-or-live-rate',
     daily,
     days,
     transfers,
@@ -67,6 +170,17 @@ export async function fetchLiveLowestTimedQuote(energy = 65000, endpoint = 'http
   return { best: candidates[0], updatedAt: data.updatedAt };
 }
 
+export async function fetchLiveBestEligibleQuote(energy = 65000, daily = 10, endpoint = 'https://duiya.org/public/market') {
+  const res = await fetch(endpoint, { signal: AbortSignal.timeout(7000) });
+  if (!res.ok) throw new Error(`Quote endpoint returned HTTP ${res.status}`);
+  const data = await res.json();
+  if (data?.version !== 1 || !['ready', 'partial'].includes(data?.status) || !Array.isArray(data?.prices)) {
+    throw new Error('Live quote payload is unavailable or invalid');
+  }
+  const selection = selectBestEligibleQuote(data.prices, { energy, daily });
+  return { ...selection, updatedAt: data.updatedAt };
+}
+
 export function parseArgs(argv) {
   const opts = { daily: 10, days: 30, energy: 65000, rentalTrx: null, live: false, json: false, help: false };
   for (let i = 0; i < argv.length; i++) {
@@ -93,12 +207,12 @@ Usage:
   node bin/tron-fee-calc.mjs [options]
 
 Options:
-  --daily <n>           Transfers per day (default: 10)
+  --daily <n>           Transfers per day on one wallet (default: 10)
   --days <n>            Number of days to estimate (default: 30)
   --65k                 Recipient already holds USDT (default, ~65,000 Energy)
   --empty-recipient     Recipient has zero USDT (~131,000 Energy, alias: --131k)
-  --rental-trx <price>  Custom rental unit price in TRX
-  --live                Fetch live lowest timed quote from https://duiya.org/public/market
+  --rental-trx <price>  Custom rental unit price in TRX (offline default: fixed Flash 2.00 / 4.00 TRX)
+  --live                Fetch live public quotes from https://duiya.org/public/market with 72h deposit check
   --json                Print JSON output
   -h, --help            Show this help`);
     return;
@@ -106,12 +220,23 @@ Options:
 
   let liveMeta = null;
   if (opts.live && opts.rentalTrx === null) {
-    liveMeta = await fetchLiveLowestTimedQuote(opts.energy);
+    liveMeta = await fetchLiveBestEligibleQuote(opts.energy, opts.daily);
     opts.rentalTrx = liveMeta.best.numeric;
   }
 
   const result = calculateCosts(opts);
-  if (liveMeta) result.liveQuote = { id: liveMeta.best.id, priceUsdt: liveMeta.best.priceUsdt, updatedAt: liveMeta.updatedAt };
+  if (liveMeta) {
+    result.pricingBasis = 'live-threshold-checked';
+    result.liveQuote = {
+      id: liveMeta.best.id,
+      mode: liveMeta.best.mode,
+      channel: liveMeta.best.channel,
+      priceUsdt: liveMeta.best.priceUsdt,
+      conditional: liveMeta.best.conditional,
+      cheapestExcluded: liveMeta.cheapestExcluded,
+      updatedAt: liveMeta.updatedAt
+    };
+  }
 
   if (opts.json) {
     console.log(JSON.stringify(result, null, 2));
@@ -122,11 +247,27 @@ Options:
   console.log(`Scenario:        ${result.scenario}`);
   console.log(`Volume:          ${result.daily}/day x ${result.days} days = ${result.transfers.toLocaleString('en-US')} transfers`);
   console.log(`Direct TRX burn: ${result.unitBurnTrx.toFixed(2)} TRX/tx -> ${result.burnTotalTrx.toLocaleString('en-US')} TRX total`);
-  console.log(`Timed rental:    ${result.unitRentalTrx.toFixed(2)} TRX/tx -> ${result.rentalTotalTrx.toLocaleString('en-US')} TRX total`);
-  console.log(`Flash rental:    ${result.unitFlashTrx.toFixed(2)} TRX/tx -> ${result.flashTotalTrx.toLocaleString('en-US')} TRX total`);
+  console.log(`Selected rental: ${result.unitRentalTrx.toFixed(2)} TRX/tx -> ${result.rentalTotalTrx.toLocaleString('en-US')} TRX total`);
+  console.log(`Fixed Flash ref: ${result.unitFlashTrx.toFixed(2)} TRX/tx -> ${result.flashTotalTrx.toLocaleString('en-US')} TRX total (0 deposit)`);
   console.log(`Estimated saved: ${result.savingsTrx.toLocaleString('en-US')} TRX (${result.savingsPercent}%)`);
-  if (liveMeta) console.log(`Live quote used: ${liveMeta.best.id} (${liveMeta.best.priceTrx} TRX / ${liveMeta.best.priceUsdt}, updated ${liveMeta.updatedAt})`);
-  console.log('Full comparison: https://duiya.org/en/compare/stake-vs-rent/');
+  if (liveMeta) {
+    const c = liveMeta.best.conditional;
+    const priceSuffix = liveMeta.best.priceUsdt ? ` / ${liveMeta.best.priceUsdt}` : '';
+    console.log(`Live quote used: ${liveMeta.best.id} (${liveMeta.best.priceTrx} TRX${priceSuffix}, updated ${liveMeta.updatedAt})`);
+    if (c) {
+      console.log(`Deposit rule:    ${c.depositPeriodHours}h target >= ${c.minEnergyCount.toLocaleString('en-US')} Energy (est. ${c.projectedUsage.toLocaleString('en-US')}); ${c.depositTrx} TRX/cycle (${c.initialFreezeTrx} TRX frozen on first bind; refunded when met, forfeited if missed).`);
+    } else {
+      console.log('Deposit rule:    Zero deposit required for this plan.');
+    }
+    if (liveMeta.cheapestExcluded) {
+      const ex = liveMeta.cheapestExcluded;
+      console.log(`Note:            Lower deposit-gated tier ${ex.id} (${ex.priceTrx} TRX) excluded — requires >= ${ex.conditional.minEnergyCount.toLocaleString('en-US')} Energy / ${ex.conditional.depositPeriodHours}h.`);
+    }
+  } else if (result.pricingBasis === 'fixed-flash-no-deposit') {
+    console.log('Offline basis:   Fixed zero-deposit Flash Rental (2.00 / 4.00 TRX). Pass --live for current market & Smart Custody tiers.');
+  }
+  console.log('Bandwidth note:  Bandwidth (~345 bytes/tx vs 600 daily free BW) is billed separately.');
+  console.log('Full guides:     https://duiya.org/en/compare/stake-vs-rent/ | https://duiya.org/en/compare/rental-modes/');
 }
 
 const isEntry = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
