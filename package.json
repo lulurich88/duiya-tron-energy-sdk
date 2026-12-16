@@ -1,0 +1,33 @@
+{
+  "name": "duiya-tron-energy-sdk",
+  "version": "1.0.0",
+  "description": "Zero-dependency TRON 100 sun TRC20-USDT fee calculator and DuiYa API V2 HMAC-SHA256 client examples (Node.js, Python, Go, PHP).",
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://duiya.org/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lulurich88/duiya-tron-energy-sdk.git"
+  },
+  "keywords": [
+    "tron",
+    "trx",
+    "trc20",
+    "usdt",
+    "tron-energy",
+    "energy-rental",
+    "tron-fee-calculator",
+    "duiya",
+    "stake-2-0",
+    "crypto-payments"
+  ],
+  "bin": {
+    "tron-fee-calc": "./bin/tron-fee-calc.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}
