@@ -13,7 +13,16 @@ export const TIERS = {
   131000: { label: 'Empty / zero-USDT recipient (~131,000 Energy)', burnTrx: 13.1, flashTrx: 4.0 }
 };
 
-const DEPOSIT_SMART_CHANNELS = new Set(['high_frequency', 'jisu_frequency', 'guangsu_frequency']);
+const DEPOSIT_SMART_CHANNELS = new Map([
+  ['high_frequency', 'High Frequency'],
+  ['jisu_frequency', 'Rapid'],
+  ['guangsu_frequency', 'Ultra']
+]);
+
+function quoteLabel({ id, channel }) {
+  const name = DEPOSIT_SMART_CHANNELS.get(channel);
+  return name ? `${name} (${channel}) [${id}]` : id;
+}
 
 function ownField(obj, key) {
   return obj && typeof obj === 'object' && Object.hasOwn(obj, key) ? obj[key] : undefined;
@@ -73,7 +82,7 @@ export function selectBestEligibleQuote(prices, { energy = 65000, daily = 10 } =
           depositPeriodHours: periodHours,
           minEnergyCount: minEnergy,
           depositTrx,
-          initialFreezeTrx: Number((depositTrx * 2).toFixed(2)),
+          initialFreezeTrx: Number(depositTrx.toFixed(2)), // Deposit only, excluding the first 131K Energy fee.
           projectedUsage: Math.round(projectedUsage)
         };
         if (projectedUsage < minEnergy) {
@@ -212,7 +221,7 @@ Options:
   --65k                 Recipient already holds USDT (default, ~65,000 Energy)
   --empty-recipient     Recipient has zero USDT (~131,000 Energy, alias: --131k)
   --rental-trx <price>  Custom rental unit price in TRX (offline default: fixed Flash 2.00 / 4.00 TRX)
-  --live                Fetch live public quotes from https://duiya.org/public/market with 72h deposit check
+  --live                Fetch https://duiya.org/public/market and check 72h usage for deposit tiers
   --json                Print JSON output
   -h, --help            Show this help`);
     return;
@@ -253,20 +262,27 @@ Options:
   if (liveMeta) {
     const c = liveMeta.best.conditional;
     const priceSuffix = liveMeta.best.priceUsdt ? ` / ${liveMeta.best.priceUsdt}` : '';
-    console.log(`Live quote used: ${liveMeta.best.id} (${liveMeta.best.priceTrx} TRX${priceSuffix}, updated ${liveMeta.updatedAt})`);
+    console.log(`Live quote used: ${quoteLabel(liveMeta.best)} (${liveMeta.best.priceTrx} TRX${priceSuffix}, updated ${liveMeta.updatedAt})`);
     if (c) {
-      console.log(`Deposit rule:    ${c.depositPeriodHours}h target >= ${c.minEnergyCount.toLocaleString('en-US')} Energy (est. ${c.projectedUsage.toLocaleString('en-US')}); ${c.depositTrx} TRX/cycle (${c.initialFreezeTrx} TRX frozen on first bind; refunded when met, forfeited if missed).`);
+      console.log(`Initial freeze:  1× deposit (${c.initialFreezeTrx} TRX) + the first 131K Energy fee, the same for first bind and reopening.`);
+      console.log(`Deposit rule:    ${c.depositTrx} TRX/cycle, refunded at >= ${c.minEnergyCount.toLocaleString('en-US')} Energy per ${c.depositPeriodHours}h (est. ${c.projectedUsage.toLocaleString('en-US')}), forfeited below target.`);
+    } else if (liveMeta.best.channel === 'normal') {
+      console.log('Normal custody:  No deposit or 72h usage threshold. The first 131K Energy fee is frozen at opening.');
+      console.log('                 If usage is 65K, the Energy fee difference is refunded on reclaim.');
     } else {
       console.log('Deposit rule:    Zero deposit required for this plan.');
     }
     if (liveMeta.cheapestExcluded) {
       const ex = liveMeta.cheapestExcluded;
-      console.log(`Note:            Lower deposit-gated tier ${ex.id} (${ex.priceTrx} TRX) excluded — requires >= ${ex.conditional.minEnergyCount.toLocaleString('en-US')} Energy / ${ex.conditional.depositPeriodHours}h.`);
+      console.log(`Note:            Lower deposit-gated tier ${quoteLabel(ex)} (${ex.priceTrx} TRX) excluded — requires >= ${ex.conditional.minEnergyCount.toLocaleString('en-US')} Energy / ${ex.conditional.depositPeriodHours}h.`);
     }
   } else if (result.pricingBasis === 'fixed-flash-no-deposit') {
     console.log('Offline basis:   Fixed zero-deposit Flash Rental (2.00 / 4.00 TRX). Pass --live for current market & Smart Custody tiers.');
   }
   console.log('Bandwidth note:  Bandwidth (~345 bytes/tx vs 600 daily free BW) is billed separately.');
+  console.log('Smart Custody:   Optional bandwidth protection triggers only at <600 BW and <2 TRX.');
+  console.log('                 When enabled, each delegation costs an extra 0.20 TRX (base rate) + platform markup.');
+  console.log('                 The bandwidth fee is not refunded on 65K reclaim.');
   console.log('Full guides:     https://duiya.org/en/compare/stake-vs-rent/ | https://duiya.org/en/compare/rental-modes/');
 }
 
