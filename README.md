@@ -19,9 +19,15 @@ On TRON mainnet, `getEnergyFee` is **100 sun** (`0.0001 TRX` per Energy). Withou
 | Recipient already holds USDT | ~65,000 Energy | **~6.50 TRX** | **2.00 TRX** (**69.2% off**) | Timed: `2.28 TRX` (~64.9% off) · Deposit-gated Smart Custody: `1.86 / 1.65 / 1.44 TRX` (**71.4%–77.8% off**) |
 | Recipient holds 0 USDT (empty) | ~131,000 Energy | **~13.10 TRX** | **4.00 TRX** (**69.5% off**) | Timed: `4.56 TRX` (~65.2% off) · Deposit-gated Smart Custody: `3.68 / 3.27 / 2.86 TRX` (**71.9%–78.2% off**) |
 
-*Notes:*
-- *Deposit-gated Smart Custody tiers (High Frequency 455K, Jisu 975K, Guangsu 2,925K) require a single bound address to meet the 72-hour Energy target; each cycle reserves a 15 TRX deposit (2× = 30 TRX on first bind), auto-refunded when met and forfeited if missed. Low-volume wallets (1–2 tx/day) should use zero-deposit Flash Rental or Timed Energy.*
-- *Bandwidth is billed separately (~345 bytes for a standard single-signature USDT transfer against each account's 600 daily free Bandwidth). Always verify live prices on [duiya.org/en/pricing/](https://duiya.org/en/pricing/) and wallet simulation before broadcasting.*
+### Smart Custody deposits and fees
+
+The table and calculator compare Energy costs. Deposits and bandwidth charges are separate.
+
+- **Deposit tiers** freeze **1× the per-cycle deposit (e.g. 15 TRX) + the first 131K Energy fee** on both first bind and reopening. Each bound address must use at least 455K Energy for High Frequency (high_frequency), 975K for Rapid (jisu_frequency), or 2,925K for Ultra (guangsu_frequency) per 72 hours. The deposit is automatically refunded when the address meets its target and forfeited otherwise.
+- **Normal custody (`normal`)** has zero deposit and no 72-hour usage threshold. Opening freezes the first 131K Energy fee. If the transfer uses only 65K, the difference in Energy fees is refunded when the Energy is reclaimed.
+- **Optional bandwidth protection** triggers only when the address has **<600 BW and <2 TRX**. When enabled, the base surcharge is **+0.20 TRX** per delegation. The platform quote includes its markup. The bandwidth fee is not refunded on 65K reclaim.
+
+For wallets making 1–2 transfers per day, consider zero-deposit Flash Rental or Timed Energy. A standard single-signature USDT transfer uses about 345 bytes of the daily 600 free Bandwidth units. Check [live prices](https://duiya.org/en/pricing/) and your wallet simulation before broadcasting.
 
 For detailed comparisons, see [TRON Stake 2.0 vs Energy Rental vs Burning TRX](https://duiya.org/en/compare/stake-vs-rent/) and [1, 5, or 15 USDT Transfers/Day: Flash vs Timed vs Smart Custody](https://duiya.org/en/compare/rental-modes/).
 
@@ -31,6 +37,8 @@ For detailed comparisons, see [TRON Stake 2.0 vs Energy Rental vs Burning TRX](h
 
 Requires Node.js 18+. Uses the fixed zero-deposit Flash Rental baseline (`2.00 / 4.00 TRX`) completely offline by default, or pass `--live` to fetch real-time read-only quotes from `https://duiya.org/public/market` (no API key required) and automatically filter out Smart Custody deposit tiers your single-wallet daily volume does not qualify for.
 
+For deposit tiers, `liveQuote.conditional.initialFreezeTrx` in `--live --json` output covers the deposit alone. The first 131K Energy fee is frozen separately.
+
 ```bash
 # Offline default: 10 transfers/day, 65K Energy, fixed zero-deposit Flash baseline (2.00 TRX)
 node bin/tron-fee-calc.mjs
@@ -38,7 +46,7 @@ node bin/tron-fee-calc.mjs
 # 1 transfer/day with --live (excludes deposit-gated tiers, recommends zero-deposit Flash 2.00 TRX)
 node bin/tron-fee-calc.mjs --daily 1 --live
 
-# 15 transfers/day with --live (meets 2,925K / 72h Guangsu threshold, reports exact deposit rule)
+# 15 transfers/day meets the 2,925K / 72h threshold for Ultra (guangsu_frequency)
 node bin/tron-fee-calc.mjs --daily 15 --live
 
 # 50 transfers/day to new/empty USDT wallets (131K Energy)
