@@ -86,8 +86,9 @@ class DuiYaV2Client:
 
 
 def fetch_public_quotes(timeout: int = 5) -> Dict[str, Any]:
-    """Read live public retail quotes without an API key."""
-    with urllib.request.urlopen("https://duiya.org/public/market", timeout=timeout) as resp:
+    """Read live public retail quotes without an API key (rejects unexpected redirects)."""
+    opener = urllib.request.build_opener(_NoRedirectHandler())
+    with opener.open("https://duiya.org/public/market", timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
