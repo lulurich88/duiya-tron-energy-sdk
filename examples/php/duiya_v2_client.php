@@ -36,8 +36,8 @@ function duiya_request(string $baseUrl, string $apiKey, string $apiSecret, strin
     ]);
 
     if ($body !== null) {
-        $headers[] = 'Content-Type: application/json';
-        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body, JSON_THROW_ON_ERROR));
+        $headers[] = 'Content-Type: application/x-www-form-urlencoded';
+        curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($body));
     }
 
     curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);

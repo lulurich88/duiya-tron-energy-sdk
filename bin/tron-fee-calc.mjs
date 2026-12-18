@@ -163,8 +163,21 @@ export function calculateCosts({ daily = 10, days = 30, energy = 65000, rentalTr
   };
 }
 
+function parseSafeHttpsEndpoint(endpoint) {
+  let u;
+  try {
+    u = new URL(String(endpoint || ''));
+  } catch {
+    throw new Error('Quote endpoint must be a valid https:// URL');
+  }
+  if (u.protocol !== 'https:' || !u.hostname || u.username || u.password) {
+    throw new Error('Quote endpoint must use https:// without embedded credentials');
+  }
+  return u;
+}
+
 export async function fetchLiveLowestTimedQuote(energy = 65000, endpoint = 'https://duiya.org/public/market') {
-  const res = await fetch(endpoint, { signal: AbortSignal.timeout(7000) });
+  const res = await fetch(parseSafeHttpsEndpoint(endpoint), { redirect: 'error', signal: AbortSignal.timeout(7000) });
   if (!res.ok) throw new Error(`Quote endpoint returned HTTP ${res.status}`);
   const data = await res.json();
   if (data?.version !== 1 || !['ready', 'partial'].includes(data?.status) || !Array.isArray(data?.prices)) {
@@ -180,7 +193,7 @@ export async function fetchLiveLowestTimedQuote(energy = 65000, endpoint = 'http
 }
 
 export async function fetchLiveBestEligibleQuote(energy = 65000, daily = 10, endpoint = 'https://duiya.org/public/market') {
-  const res = await fetch(endpoint, { signal: AbortSignal.timeout(7000) });
+  const res = await fetch(parseSafeHttpsEndpoint(endpoint), { redirect: 'error', signal: AbortSignal.timeout(7000) });
   if (!res.ok) throw new Error(`Quote endpoint returned HTTP ${res.status}`);
   const data = await res.json();
   if (data?.version !== 1 || !['ready', 'partial'].includes(data?.status) || !Array.isArray(data?.prices)) {
