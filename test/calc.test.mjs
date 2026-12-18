@@ -4,7 +4,7 @@ import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { calculateCosts, parseArgs, selectBestEligibleQuote } from '../bin/tron-fee-calc.mjs';
+import { calculateCosts, fetchLiveBestEligibleQuote, fetchLiveLowestTimedQuote, parseArgs, selectBestEligibleQuote } from '../bin/tron-fee-calc.mjs';
 import { DuiYaV2Client, signRequest } from '../examples/node/duiya-v2-client.mjs';
 
 test('calculateCosts defaults offline to fixed zero-deposit Flash rates (2.00 / 4.00 TRX) at 100 sun', () => {
@@ -186,4 +186,26 @@ test('DuiYaV2Client requires https:// and refuses placeholder api.invalid baseUr
   assert.throws(() => new DuiYaV2Client({ baseUrl: 'https://api.invalid/api/v2', apiKey: 'k', apiSecret: 's' }));
   assert.throws(() => new DuiYaV2Client({ baseUrl: 'https://API.INVALID/api/v2', apiKey: 'k', apiSecret: 's' }));
   assert.throws(() => new DuiYaV2Client({ baseUrl: 'http://example.com/api/v2', apiKey: 'k', apiSecret: 's' }));
+});
+
+test('DuiYaV2Client sends form-urlencoded V2 buy_energy and query_price contracts and live helpers reject non-HTTPS', async t => {
+  const calls = [];
+  const origFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = origFetch; });
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    return Response.json({ code: 1, data: { order_sn: 'ORD_1', amount: '1.75' } });
+  };
+  const client = new DuiYaV2Client({ baseUrl: 'https://gateway.example.test/api/v2', apiKey: 'k12345678', apiSecret: 's12345678' });
+  await client.queryPrice({ type: 'energy', count: 65000, period: '1h' });
+  assert.equal(calls[0].url, 'https://gateway.example.test/api/v2/query_price?type=energy&count=65000&period=1h');
+  assert.equal(calls[0].init.redirect, 'error');
+
+  await client.buyEnergy({ address: 'TDemoPlaceholderAddress000000000001', count: 131000, period: '1day' });
+  assert.equal(calls[1].url, 'https://gateway.example.test/api/v2/buy_energy');
+  assert.equal(calls[1].init.headers['content-type'], 'application/x-www-form-urlencoded');
+  assert.equal(calls[1].init.body, 'address=TDemoPlaceholderAddress000000000001&count=131000&period=1day');
+
+  await assert.rejects(() => fetchLiveLowestTimedQuote(65000, 'http://duiya.org/public/market'), /https:\/\//);
+  await assert.rejects(() => fetchLiveBestEligibleQuote(65000, 5, 'https://user:pass@duiya.org/public/market'), /credentials/);
 });

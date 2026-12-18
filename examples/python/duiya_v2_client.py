@@ -57,8 +57,8 @@ class DuiYaV2Client:
         headers = sign_headers(self.api_key, self.api_secret)
         payload = None
         if body is not None:
-            payload = json.dumps(body).encode("utf-8")
-            headers["Content-Type"] = "application/json"
+            payload = urllib.parse.urlencode({k: v for k, v in body.items() if v is not None}).encode("utf-8")
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
 
         req = urllib.request.Request(url, data=payload, headers=headers, method=method.upper())
         with self._opener.open(req, timeout=self.timeout) as resp:
@@ -70,15 +70,17 @@ class DuiYaV2Client:
     def get_user_info(self) -> Any:
         return self.request("GET", "/user_info")
 
-    def buy_energy(self, receive_address: str, energy_value: int = 65000, period: str = "1h", pay_type: int = 1) -> Any:
+    def query_price(self, resource_type: str = "energy", count: int = 65000, period: str = "1h") -> Any:
+        return self.request("GET", "/query_price", query={"type": resource_type, "count": count, "period": period})
+
+    def buy_energy(self, address: str, count: int = 65000, period: str = "1h") -> Any:
         return self.request(
             "POST",
             "/buy_energy",
             body={
-                "receive_address": receive_address,
-                "energy_value": energy_value,
+                "address": address,
+                "count": count,
                 "period": period,
-                "pay_type": pay_type,
             },
         )
 

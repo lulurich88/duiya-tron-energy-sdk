@@ -39,15 +39,23 @@ export class DuiYaV2Client {
         if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
       }
     }
+    let encodedBody;
+    if (body) {
+      const form = new URLSearchParams();
+      for (const [k, v] of Object.entries(body)) {
+        if (v !== undefined && v !== null) form.set(k, String(v));
+      }
+      encodedBody = form.toString();
+    }
     const headers = {
       ...signRequest({ apiKey: this.apiKey, apiSecret: this.apiSecret }),
-      ...(body ? { 'content-type': 'application/json' } : {})
+      ...(encodedBody !== undefined ? { 'content-type': 'application/x-www-form-urlencoded' } : {})
     };
     const res = await fetch(url, {
       method,
       headers,
       redirect: 'error',
-      body: body ? JSON.stringify(body) : undefined,
+      body: encodedBody,
       signal: AbortSignal.timeout(this.timeoutMs)
     });
     const data = await res.json();
@@ -61,15 +69,15 @@ export class DuiYaV2Client {
     return this.request('GET', '/user_info');
   }
 
-  queryPrice({ resourceType = 0, resourceValue = 65000, period = '1h' } = {}) {
+  queryPrice({ type = 'energy', count = 65000, period = '1h' } = {}) {
     return this.request('GET', '/query_price', {
-      query: { resource_type: resourceType, resource_value: resourceValue, period }
+      query: { type, count, period }
     });
   }
 
-  buyEnergy({ receiveAddress, energyValue = 65000, period = '1h', payType = 1 }) {
+  buyEnergy({ address, count = 65000, period = '1h' }) {
     return this.request('POST', '/buy_energy', {
-      body: { receive_address: receiveAddress, energy_value: energyValue, period, pay_type: payType }
+      body: { address, count, period }
     });
   }
 
@@ -79,7 +87,7 @@ export class DuiYaV2Client {
 }
 
 export async function fetchPublicQuotes() {
-  const res = await fetch('https://duiya.org/public/market', { signal: AbortSignal.timeout(5000) });
+  const res = await fetch('https://duiya.org/public/market', { redirect: 'error', signal: AbortSignal.timeout(5000) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }

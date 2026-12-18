@@ -3,11 +3,9 @@
 package main
 
 import (
-	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,18 +23,15 @@ func sign(apiKey, apiSecret string, ts int64) (string, string) {
 	return tsStr, hex.EncodeToString(mac.Sum(nil))
 }
 
-func doSignedRequest(baseURL, apiKey, apiSecret, method, path string, payload any) ([]byte, error) {
+func doSignedRequest(baseURL, apiKey, apiSecret, method, path string, form url.Values) ([]byte, error) {
 	parsed, err := url.Parse(baseURL)
 	if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Hostname() == "" || strings.Contains(strings.ToLower(parsed.Hostname()), "api.invalid") {
 		return nil, fmt.Errorf("DUIYA_API_BASE_URL must be an https:// host assigned upon onboarding (https://t.me/wanglei)")
 	}
 	var bodyReader io.Reader
-	if payload != nil {
-		b, err := json.Marshal(payload)
-		if err != nil {
-			return nil, err
-		}
-		bodyReader = bytes.NewReader(b)
+	hasForm := len(form) > 0
+	if hasForm {
+		bodyReader = strings.NewReader(form.Encode())
 	}
 	req, err := http.NewRequest(method, strings.TrimRight(baseURL, "/")+path, bodyReader)
 	if err != nil {
@@ -46,8 +41,8 @@ func doSignedRequest(baseURL, apiKey, apiSecret, method, path string, payload an
 	req.Header.Set("x-api-key", apiKey)
 	req.Header.Set("x-timestamp", tsStr)
 	req.Header.Set("x-signature", sig)
-	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
+	if hasForm {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 
 	client := &http.Client{
